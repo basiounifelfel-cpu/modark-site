@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <title>Modark - تفعيل</title>
+  <style>
+    body { background:#0e0e12; color:#fff; font-family: monospace;
+           display:flex; align-items:center; justify-content:center; height:100vh; }
+    .box { background:#1a1a24; padding:32px; border-radius:12px;
+           box-shadow:0 0 20px #000; width:340px; text-align:center; }
+    h1 { color:#3cff8a; margin:0 0 16px; font-size:20px; }
+    input { width:100%; padding:10px; margin:8px 0; border-radius:8px;
+            border:1px solid #333; background:#0e0e12; color:#fff; }
+    button { width:100%; padding:12px; border-radius:8px; border:none;
+             background:#3cff8a; color:#000; font-weight:bold; cursor:pointer; }
+    #msg { margin-top:12px; font-size:13px; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Modark Activation</h1>
+    <input id="key" placeholder="أدخل المفتاح (مثال: SY-T4-AAAA-1111)">
+    <button onclick="activate()">تفعيل</button>
+    <div id="msg"></div>
+  </div>
+  <script>
+    async function activate() {
+      const key = document.getElementById("key").value.trim();
+      const hwid = localStorage.getItem("hwid") || (() => {
+        const h = "HW-" + Math.random().toString(36).slice(2, 12);
+        localStorage.setItem("hwid", h);
+        return h;
+      })();
+
+      const res = await fetch("/api/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, hwid })
+      });
+      const data = await res.json();
+      const msg = document.getElementById("msg");
+
+      if (data.valid) {
+        msg.style.color = "#3cff8a";
+        msg.textContent = "✅ تم التفعيل! التوكن: " + data.token;
+      } else {
+        msg.style.color = "#ff4d4d";
+        msg.textContent = "❌ " + data.reason;
+      }
+    }
+  </script>
+</body>
+</html>
