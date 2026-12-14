@@ -1,67 +1,60 @@
 const express = require("express");
 const cors = require("cors");
-const fs = require("fs");
 const path = require("path");
+const { createClient } = require("@supabase/supabase-js");
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
-// مفاتيح افتراضية في الذاكرة (Vercel serverless مش بيحفظ ملفات)
-const DEFAULT_KEYS = {
-  "SY-T4-AAAA-1111": { used: false, hwid: null, expires: "2026-12-31" },
-  "SY-T4-BBBB-2222": { used: false, hwid: null, expires: "2026-12-31" },
-  "SY-T4-CCCC-3333": { used: false, hwid: null, expires: "2026-12-31" },
-  "SY-T4-DDDD-4444": { used: false, hwid: null, expires: "2026-12-31" },
-  "SY-T4-EEEE-5555": { used: false, hwid: null, expires: "2026-12-31" }
-};
+const SUPABASE_URL = process.env.SUPABASE_URL || "https://jninpyfcxksevjbeudkb.supabase.co";
+const SUPABASE_KEY = process.env.SUPABASE_KEY || "sb_publishable_kyfbUlp_A3n0vdSmJlOqcw_-3ljnZuH";
 
-let memoryKeys = JSON.parse(JSON.stringify(DEFAULT_KEYS));
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-function loadKeys() {
-  try {
-    const KEYS_FILE = path.join(__dirname, "keys.json");
-    if (fs.existsSync(KEYS_FILE)) {
-      return JSON.parse(fs.readFileSync(KEYS_FILE, "utf8"));
-    }
-  } catch (e) {}
-  return memoryKeys;
+function generateKey() {
+  const digits = Math.floor(1000 + Math.random() * 9000);
+  return "BBBB-" + digits;
 }
 
-function saveKeys(data) {
-  memoryKeys = data;
-  try {
-    const KEYS_FILE = path.join(__dirname, "keys.json");
-    fs.writeFileSync(KEYS_FILE, JSON.stringify(data, null, 2));
-  } catch (e) {}
-}
-
-app.post("/api/activate", (req, res) => {
+app.post("/api/activate", async (req, res) => {
   try {
     const { key, hwid } = req.body || {};
     if (!key || !hwid) {
       return res.status(400).json({ valid: false, reason: "missing_fields" });
     }
 
-    const keys = loadKeys();
-    const entry = keys[key];
+    const { data, error } = await supabase
+      .from("keys")
+      .select("*")
+      .eq("key", key)
+      .single();
 
-    if (!entry) return res.json({ valid: false, reason: "invalid_key" });
-    if (entry.expires && new Date(entry.expires) < new Date()) {
+    if (error || !data) {
+      return res.json({ valid: false, reason: "invalid_key" });
+    }
+
+    if (data.expires && new Date(data.expires) < new Date()) {
       return res.json({ valid: false, reason: "expired" });
     }
-    if (entry.used && entry.hwid && entry.hwid !== hwid) {
+
+    if (data.used && data.hwid && data.hwid !== hwid) {
       return res.json({ valid: false, reason: "already_bound" });
     }
 
-    entry.used = true;
-    entry.hwid = hwid;
-    saveKeys(keys);
+    const { error: updateError } = await supabase
+      .from("keys")
+      .update({ used: true, hwid: hwid })
+      .eq("key", key);
+
+    if (updateError) {
+      return res.status(500).json({ valid: false, reason: "server_error" });
+    }
 
     return res.json({
       valid: true,
-      expires: entry.expires,
+      expires: data.expires,
       message: "Activated successfully"
     });
   } catch (err) {
@@ -69,12 +62,72 @@ app.post("/api/activate", (req, res) => {
   }
 });
 
-app.get("/api/check/:key", (req, res) => {
+app.post("/api/generate", async (req, res) => {
   try {
-    const keys = loadKeys();
-    const entry = keys[req.params.key];
-    if (!entry) return res.json({ valid: false });
-    return res.json({ valid: true, used: entry.used, expires: entry.expires });
+    const { admin_key } = req.body || {};
+    if (admin_key !== "MODARK_ADMIN_2025") {
+      return res.status(403).json({ valid: false, reason: "forbidden" });
+    }
+
+    let newKey;
+    let attempts = 0;
+    while (attempts < 10) {
+      newKey = generateKey();
+      const { data } = await supabase
+        .from("keys")
+        .select("key")
+        .eq("key", newKey)
+        .single();
+      if (!data) break;
+      attempts++;
+    }
+
+    const { error } = await supabase
+      .from("keys")
+      .insert({ key: newKey, used: false, hwid: null, expires: "2026-12-31" });
+
+    if (error) {
+      return res.status(500).json({ valid: false, reason: "server_error", error: error.message });
+    }
+
+    return res.json({ valid: true, key: newKey });
+  } catch (err) {
+    return res.status(500).json({ valid: false, reason: "server_error", error: String(err) });
+  }
+});
+
+app.get("/api/keys", async (req, res) => {
+  try {
+    const admin_key = req.query.admin_key;
+    if (admin_key !== "MODARK_ADMIN_2025") {
+      return res.status(403).json({ valid: false, reason: "forbidden" });
+    }
+
+    const { data, error } = await supabase
+      .from("keys")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      return res.status(500).json({ valid: false, error: error.message });
+    }
+
+    return res.json({ valid: true, keys: data });
+  } catch (err) {
+    return res.status(500).json({ valid: false, error: String(err) });
+  }
+});
+
+app.get("/api/check/:key", async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from("keys")
+      .select("*")
+      .eq("key", req.params.key)
+      .single();
+
+    if (error || !data) return res.json({ valid: false });
+    return res.json({ valid: true, used: data.used, expires: data.expires });
   } catch (err) {
     return res.status(500).json({ valid: false, error: String(err) });
   }
