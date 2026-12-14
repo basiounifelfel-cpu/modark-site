@@ -53,4 +53,10 @@ app.get("/api/check/:key", (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, "0.0.0.0", () => console.log("Modark running on port " + PORT));
+
+// Vercel serverless: export app, don't listen
+if (process.env.NODE_ENV !== "production") {
+  app.listen(PORT, "0.0.0.0", () => console.log("Modark running on port " + PORT));
+}
+
+module.exports = app;
